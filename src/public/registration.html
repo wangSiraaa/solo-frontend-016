@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>登记工作台 · 会展补打台</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <header class="topbar-app">
+    <span class="brand">会展补打台 <small>登记工作台</small></span>
+    <span class="who">
+      <span>登记席</span>
+      <button class="btn btn-small btn-ghost" id="btn-logout" type="button">切换角色</button>
+    </span>
+  </header>
+
+  <main class="wrap">
+    <section class="panel">
+      <h2>补打结果查询</h2>
+      <p class="muted" style="margin-top:-6px;margin-bottom:10px">按证件编号查询实际使用的版式、证件编号与办理结果。</p>
+      <div class="search">
+        <input id="lookup-input" placeholder="输入证件编号，例如 EXPO-26-0011" />
+        <button class="btn btn-primary" id="lookup-btn" type="button">查询</button>
+      </div>
+      <div id="lookup-result"></div>
+    </section>
+
+    <section class="panel">
+      <h2>展商登记</h2>
+      <p class="muted" style="margin-top:-6px;margin-bottom:10px">
+        登记席可读姓名、单位、参展编号，并为内部联络保留电话与现场备注。电话与备注不会出现在证件上。
+      </p>
+      <div class="search">
+        <input id="reg-search" placeholder="搜索姓名 / 单位 / 证件编号" />
+      </div>
+      <div style="overflow-x:auto">
+        <table class="data" id="reg-table">
+          <thead>
+            <tr>
+              <th>姓名</th><th>单位</th><th>参展编号</th><th>证件编号</th>
+              <th>电话 <span class="chip">内部</span></th>
+              <th>现场备注 <span class="chip">内部</span></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <div id="toasts" class="toasts"></div>
+
+  <script type="module">
+    import { api, el, clear, toast } from '/js/shared/ui.js';
+    const $toasts = document.getElementById('toasts');
+
+    // login as registration
+    (async () => {
+      const s = await api('/api/session');
+      if (s.role !== 'registration') await api('/api/login', { method: 'POST', body: JSON.stringify({ role: 'registration' }) });
+      await load();
+    })().catch((e) => toast($toasts, e.message, 'error'));
+
+    let all = [];
+
+    async function load() {
+      const { exhibitors } = await api('/api/registration/exhibitors');
+      all = exhibitors;
+      renderTable(exhibitors);
+    }
+
+    function renderTable(rows) {
+      const tbody = document.querySelector('#reg-table tbody');
+      clear(tbody);
+      for (const r of rows) {
+        tbody.appendChild(el('tr', {}, [
+          el('td', { text: r.name }),
+          el('td', { text: r.org }),
+          el('td', { text: r.exhibitorNo }),
+          el('td', {}, [el('span', { class: 'badge-no', text: r.badgeNo })]),
+          el('td', { class: 'ops-note', text: r.phone }),
+          el('td', { class: 'ops-note', text: r.notes }),
+        ]));
+      }
+    }
+
+    document.getElementById('reg-search').addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      if (!q) return renderTable(all);
+      renderTable(all.filter((r) => (r.name + r.org + r.badgeNo + r.exhibitorNo).toLowerCase().includes(q)));
+    });
+
+    document.getElementById('lookup-btn').addEventListener('click', doLookup);
+    document.getElementById('lookup-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLookup(); });
+
+    async function doLookup() {
+      const badgeNo = document.getElementById('lookup-input').value.trim();
+      const host = document.getElementById('lookup-result');
+      if (!badgeNo) return;
+      clear(host);
+      try {
+        const data = await api(`/api/registration/lookup/${encodeURIComponent(badgeNo)}`);
+        if (!data.reprints || data.reprints.length === 0) {
+          host.appendChild(el('span', { class: 'muted', text: '该证件没有补打记录。' }));
+          return;
+        }
+        const t = el('table', { class: 'data' }, [
+          el('thead', {}, [el('tr', {}, [
+            el('th', { text: '证件编号' }), el('th', { text: '实际版式' }),
+            el('th', { text: '办理结果' }), el('th', { text: '办理时间' }), el('th', { text: '记录' }),
+          ])]);
+        const tb = el('tbody', {});
+        for (const r of data.reprints) {
+          tb.appendChild(el('tr', {}, [
+            el('td', { class: 'badge-no', text: r.badgeNo }),
+            el('td', { text: `${r.layoutLabel} (v${r.layoutVersion})` }),
+            el('td', {}, [el('span', { class: 'tag tag-ok', text: r.status === 'completed' ? '已完成' : r.status })]),
+            el('td', { text: new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false }) }),
+            el('td', {}, [el('a', { class: 'link', href: `/api/registration/reprint/${r.recordId}/file`, target: '_blank', text: '查看文件' })]),
+          ]));
+        }
+        t.appendChild(tb);
+        host.appendChild(t);
+      } catch (e) {
+        host.appendChild(el('span', { class: 'note note-danger', text: e.message }));
+      }
+    }
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      await api('/api/logout', { method: 'POST' });
+      location.href = '/';
+    });
+  </script>
+</body>
+</html>

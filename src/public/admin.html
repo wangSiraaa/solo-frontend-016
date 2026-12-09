@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>管理员 · 会展补打台</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <header class="topbar-app">
+    <span class="brand">会展补打台 <small>管理员</small></span>
+    <span class="who">
+      <span>管理员</span>
+      <button class="btn btn-small btn-ghost" id="btn-logout" type="button">切换角色</button>
+    </span>
+  </header>
+
+  <main class="wrap">
+    <section class="panel">
+      <h2>证件版式</h2>
+      <p class="muted" style="margin-top:-6px;margin-bottom:12px">
+        更换版式只影响之后批准的批次。已批准未领取的批次保留批准时的版式。
+      </p>
+      <div class="admin-layout">
+        <span>当前版式：</span>
+        <span class="pill" id="current-layout">—</span>
+        <select id="layout-select">
+          <option value="v1">经典版 v1（86 × 54 mm）</option>
+          <option value="v2">现代版 v2（100 × 66 mm）</option>
+        </select>
+        <button class="btn btn-primary" id="layout-btn" type="button">应用新版本</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>批准新批次</h2>
+      <p class="muted" style="margin-top:-6px;margin-bottom:12px">
+        选择展商并批准为可打印批次。新批次将采用当前版式。
+      </p>
+      <div class="search">
+        <input id="approve-filter" placeholder="筛选展商（留空则全部 120 位）" />
+      </div>
+      <div class="row bar">
+        <span class="pill pill-muted" id="sel-count">已选 0</span>
+        <button class="btn btn-small" id="sel-all" type="button">全选</button>
+        <button class="btn btn-small" id="sel-none" type="button">清空</button>
+        <input id="batch-label" placeholder="批次名称（可选）" style="padding:8px 12px;border:1px solid var(--line);border-radius:9px" />
+        <button class="btn btn-primary" id="approve-btn" type="button">批准批次</button>
+      </div>
+      <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
+        <table class="data" id="pick-table">
+          <thead><tr><th>选择</th><th>姓名</th><th>单位</th><th>参展编号</th><th>证件编号</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>批次与单张撤下</h2>
+      <p class="muted" style="margin-top:-6px;margin-bottom:12px">
+        撤下某张证件的打印许可后，从已打开的旧预览再次申请补打不会生成新结果；同批其他证件仍可办理。
+      </p>
+      <div id="batch-admin"></div>
+    </section>
+  </main>
+  <div id="toasts" class="toasts"></div>
+
+  <script type="module">
+    import { api, el, clear, toast } from '/js/shared/ui.js';
+    const $toasts = document.getElementById('toasts');
+
+    (async () => {
+      const s = await api('/api/session');
+      if (s.role !== 'admin') await api('/api/login', { method: 'POST', body: JSON.stringify({ role: 'admin' }) });
+      await refreshLayout();
+      await loadExhibitors();
+      await refreshBatches();
+    })().catch((e) => toast($toasts, e.message, 'error'));
+
+    async function refreshLayout() {
+      const { current } = await api('/api/admin/layout');
+      document.getElementById('current-layout').textContent = current;
+      document.getElementById('layout-select').value = current;
+    }
+
+    document.getElementById('layout-btn').addEventListener('click', async () => {
+      const layoutDef = document.getElementById('layout-select').value;
+      try {
+        await api('/api/admin/layout', { method: 'POST', body: JSON.stringify({ layoutDef }) });
+        await refreshLayout();
+        toast($toasts, `版式已切换为 ${layoutDef}`, 'success');
+      } catch (e) { toast($toasts, e.message, 'error'); }
+    });
+
+    let exhibitors = [];
+    const selected = new Set();
+
+    async function loadExhibitors() {
+      const data = await api('/api/admin/exhibitors');
+      exhibitors = data.exhibitors;
+      renderPick();
+    }
+
+    function renderPick() {
+      const q = document.getElementById('approve-filter').value.trim().toLowerCase();
+      const tbody = document.querySelector('#pick-table tbody');
+      clear(tbody);
+      const rows = exhibitors.filter((r) => !q || (r.name + r.org + r.badgeNo).toLowerCase().includes(q));
+      for (const r of rows) {
+        const cb = el('input', { type: 'checkbox' });
+        cb.checked = selected.has(r.id);
+        cb.addEventListener('change', () => {
+          if (cb.checked) selected.add(r.id); else selected.delete(r.id);
+          updateCount();
+        });
+        tbody.appendChild(el('tr', {}, [
+          el('td', {}, [cb]),
+          el('td', { text: r.name }),
+          el('td', { text: r.org }),
+          el('td', { text: r.exhibitorNo }),
+          el('td', { class: 'badge-no', text: r.badgeNo }),
+        ]));
+      }
+      updateCount();
+    }
+
+    function updateCount() {
+      document.getElementById('sel-count').textContent = `已选 ${selected.size}`;
+    }
+
+    document.getElementById('approve-filter').addEventListener('input', renderPick);
+    document.getElementById('sel-all').addEventListener('click', () => {
+      const q = document.getElementById('approve-filter').value.trim().toLowerCase();
+      for (const r of exhibitors) if (!q || (r.name + r.org + r.badgeNo).toLowerCase().includes(q)) selected.add(r.id);
+      renderPick();
+    });
+    document.getElementById('sel-none').addEventListener('click', () => { selected.clear(); renderPick(); });
+
+    document.getElementById('approve-btn').addEventListener('click', async () => {
+      if (selected.size === 0) return toast($toasts, '请先选择展商', 'error');
+      const label = document.getElementById('batch-label').value.trim() || `批次 ${new Date().toLocaleString('zh-CN', { hour12: false })}`;
+      try {
+        const r = await api('/api/admin/approve', { method: 'POST', body: JSON.stringify({ label, exhibitorIds: [...selected] }) });
+        toast($toasts, `已批准 ${r.badgeCount} 张，版式 ${r.layoutDef}，文件 ${(r.fileBytes / 1024).toFixed(1)} KiB`, 'success');
+        selected.clear();
+        renderPick();
+        await refreshBatches();
+      } catch (e) { toast($toasts, e.message, 'error'); }
+    });
+
+    async function refreshBatches() {
+      const host = document.getElementById('batch-admin');
+      clear(host);
+      const { batches } = await api('/api/admin/batches');
+      if (batches.length === 0) { host.appendChild(el('span', { class: 'muted', text: '暂无批次。' })); return; }
+      for (const b of batches) {
+        const revokedList = Object.entries(b.revoked).filter(([, v]) => v).map(([k]) => k);
+        const card = el('div', { style: 'border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px' }, [
+          el('div', { class: 'row', style: 'justify-content:space-between' }, [
+            el('div', {}, [
+              el('div', { style: 'font-weight:700', text: b.label }),
+              el('div', { class: 'muted', style: 'font-size:13px', text: `${b.layoutLabel} (v${b.layoutVersion}) · ${b.badgeNos.length} 张 · 批准于 ${new Date(b.approvedAt).toLocaleString('zh-CN', { hour12: false })}` }),
+            ]),
+            el('span', { class: 'tag' + (revokedList.length ? ' tag-revoked' : ''), text: revokedList.length ? `已撤下 ${revokedList.length}` : '全部可办' }),
+          ]),
+        ]);
+        // revoke controls: show a small input to revoke a badge number
+        const input = el('input', { placeholder: '证件编号', style: 'padding:7px 10px;border:1px solid var(--line);border-radius:8px' });
+        const btn = el('button', { class: 'btn btn-small btn-danger', type: 'button', text: '撤下打印许可' });
+        btn.addEventListener('click', async () => {
+          const badgeNo = input.value.trim();
+          if (!badgeNo) return;
+          try {
+            await api(`/api/admin/batch/${b.id}/revoke`, { method: 'POST', body: JSON.stringify({ badgeNo }) });
+            toast($toasts, `已撤下 ${badgeNo}`, 'success');
+            await refreshBatches();
+          } catch (e) { toast($toasts, e.message, 'error'); }
+        });
+        card.appendChild(el('div', { class: 'row', style: 'margin-top:10px' }, [input, btn]));
+        if (revokedList.length) card.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:8px', text: '已撤下：' + revokedList.join(', ') }));
+        host.appendChild(card);
+      }
+    }
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      await api('/api/logout', { method: 'POST' });
+      location.href = '/';
+    });
+  </script>
+</body>
+</html>

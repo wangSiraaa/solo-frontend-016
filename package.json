@@ -1,0 +1,15 @@
+{
+  "name": "expo-badge-reprint",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node scripts/seed.js",
+    "test": "node test/acceptance.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.7.76",
+    "playwright": "^1.65.2"
+  }
+}

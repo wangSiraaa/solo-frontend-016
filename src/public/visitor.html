@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>访客下载 · 会展补打台</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <header class="topbar-app">
+    <span class="brand">会展补打台 <small>访客下载</small></span>
+    <span class="who">
+      <button class="btn btn-small btn-ghost" id="btn-home" type="button">返回</button>
+    </span>
+  </header>
+
+  <main class="wrap">
+    <section class="panel">
+      <h2>下载证件副本</h2>
+      <p class="muted" style="margin-top:-6px;margin-bottom:12px">
+        凭补打记录编号获取证件副本。副本只包含可印在证件上的信息。
+      </p>
+      <div class="search">
+        <input id="rec-input" placeholder="补打记录编号，例如 reprint_xxx" />
+        <button class="btn btn-primary" id="rec-btn" type="button">获取副本</button>
+      </div>
+      <div id="rec-result"></div>
+    </section>
+  </main>
+  <div id="toasts" class="toasts"></div>
+
+  <script type="module">
+    import { api, el, clear, toast } from '/js/shared/ui.js';
+    const $toasts = document.getElementById('toasts');
+
+    document.getElementById('rec-btn').addEventListener('click', async () => {
+      const id = document.getElementById('rec-input').value.trim();
+      const host = document.getElementById('rec-result');
+      clear(host);
+      if (!id) return;
+      try {
+        const d = await api(`/api/visitor/reprint/${encodeURIComponent(id)}`);
+        host.appendChild(el('div', { class: 'ok-box' }, [
+          el('div', { class: 'ok-title', text: '记录已找到' }),
+          el('div', { class: 'ok-line', text: `${d.name} · ${d.org}` }),
+          el('div', { class: 'ok-line', text: `参展编号 ${d.exhibitorNo} · 证件编号 ${d.badgeNo}` }),
+          el('div', { class: 'ok-line', text: `版式 ${d.layoutDef} (v${d.layoutVersion})` }),
+          el('a', { class: 'btn btn-primary', href: `/api/visitor/reprint/${d.recordId}/file`, target: '_blank', text: '下载 PDF 副本' }),
+        ]));
+      } catch (e) {
+        host.appendChild(el('span', { class: 'note note-danger', text: e.message }));
+      }
+    });
+
+    (async () => {
+      const s = await api('/api/session');
+      if (s.role !== 'visitor') await api('/api/login', { method: 'POST', body: JSON.stringify({ role: 'visitor' }) });
+    })().catch((e) => toast($toasts, e.message, 'error'));
+
+    document.getElementById('btn-home').addEventListener('click', () => { location.href = '/'; });
+  </script>
+</body>
+</html>
